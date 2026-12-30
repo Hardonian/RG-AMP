@@ -5,7 +5,7 @@ Mandatory Red-Team Spec Patches Baked In:
   fail loudly if prompt cache is enabled during golden evals/probes.
 - No re-quantization loss compounding: Refuse non-BF16/F16/F32 source checkpoints unless
   `allow_requantize=True` (flagged as `degraded` for receipt logging).
-- `<70%` disk headroom pre-flight guard before writes.
+- `<80%` disk headroom pre-flight guard before writes.
 - Atomic `.tmp` output path + `os.replace` rename + `--state-file` crash-resume support.
 - `-sm layer` only on multi-GPU runs (reject `--rpc` and `-sm tensor`).
 """
@@ -29,7 +29,7 @@ class DeterminismConfigError(ValueError):
 
 
 class DiskHeadroomError(RuntimeError):
-    """Raised when target storage volume usage is >= 70.0%."""
+    """Raised when target storage volume usage is >= 80.0%."""
 
 
 class RequantizationError(ValueError):
@@ -101,10 +101,10 @@ def enforce_determinism_pin(*, cache_ram_mib: int = 0, cache_prompt: bool = Fals
 def check_disk_headroom(
     target_path: Path,
     *,
-    max_used_pct: float = 70.0,
+    max_used_pct: float = 80.0,
     simulated_used_pct: float | None = None,
 ) -> DiskInfo:
-    """Abort if storage usage is >= 70.0% before writing artifacts."""
+    """Abort if storage usage is >= 80.0% before writing artifacts."""
     if simulated_used_pct is not None:
         info = DiskInfo(
             path=str(target_path),

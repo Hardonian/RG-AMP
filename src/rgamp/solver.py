@@ -217,12 +217,14 @@ class SolveResult:
     synthetic: bool = False
 
     def render_tensor_type_file(self) -> str:
-        header = [
-            "# RG-AMP anchored tensor-type overrides (doi:10.20944/preprints202610.1935.v1)",
-            f"# Profile: {self.profile_name} | Achieved BPW: {self.telemetry.achieved_bpw:.4f}",
-            "# Every pattern is strictly anchored (^...$) and collision-verified.",
-        ]
-        return "\n".join([*header, *self.anchored_regex_lines]) + "\n"
+        """Render b13805-compatible `--tensor-type-file` content (zero `#` comment lines).
+
+        Stock `llama-quantize` reads whitespace-delimited `regex=ggml_type` tokens via
+        `while (file >> arg)` and aborts on `#` comment tokens.
+        """
+        if not self.anchored_regex_lines:
+            return ""
+        return "\n".join(self.anchored_regex_lines) + "\n"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -249,8 +251,97 @@ class _DecisionGroup:
     is_coupled: bool
 
 
+# Mapping from RG-AMP / llama.cpp recipe names to exact b13805 `ggml_type_name()` strings
+# accepted by `parse_ggml_type()` in `tools/quantize/quantize.cpp`.
+RECIPE_TO_B13805_GGML_TYPE: dict[str, str] = {
+    "F32": "f32",
+    "F16": "f16",
+    "BF16": "bf16",
+    "Q8_0": "q8_0",
+    "Q6_K": "q6_K",
+    "Q5_K_M": "q5_K",
+    "Q5_K_S": "q5_K",
+    "Q5_K": "q5_K",
+    "Q4_K_M": "q4_K",
+    "Q4_K_S": "q4_K",
+    "Q4_K": "q4_K",
+    "Q4_0": "q4_0",
+    "Q3_K_L": "q3_K",
+    "Q3_K_M": "q3_K",
+    "Q3_K_S": "q3_K",
+    "Q3_K": "q3_K",
+    "Q2_K": "q2_K",
+    "IQ4_NL": "iq4_nl",
+    "IQ4_XS": "iq4_xs",
+    "IQ3_XS": "iq3_s",
+    "IQ3_S": "iq3_s",
+    "IQ3_XXS": "iq3_xxs",
+    "IQ2_S": "iq2_s",
+    "IQ2_XS": "iq2_xs",
+    "IQ2_XXS": "iq2_xxs",
+    "IQ1_M": "iq1_m",
+    "IQ1_S": "iq1_s",
+    "TQ2_0": "tq2_0",
+    "TQ1_0": "tq1_0",
+    "PTQ1_0": "ptq1_0",
+    "MXFP4_MOE": "mxfp4",
+}
+
+_B13805_NAME_TO_CANONICAL_SPEC: dict[str, str] = {
+    "f32": "F32",
+    "f16": "F16",
+    "bf16": "BF16",
+    "q8_0": "Q8_0",
+    "q6_k": "Q6_K",
+    "q5_k": "Q5_K_M",
+    "q4_k": "Q4_K_M",
+    "q4_0": "Q4_K_S",
+    "q3_k": "Q3_K_M",
+    "q2_k": "Q2_K",
+    "iq4_nl": "IQ4_NL",
+    "iq4_xs": "IQ4_XS",
+    "iq3_s": "IQ3_XS",
+    "iq3_xxs": "IQ3_XXS",
+    "iq2_s": "IQ2_XS",
+    "iq2_xs": "IQ2_XS",
+    "iq2_xxs": "IQ2_XXS",
+    "iq1_m": "IQ1_M",
+    "iq1_s": "IQ1_S",
+    "tq2_0": "TQ2_0",
+    "tq1_0": "TQ1_0",
+    "ptq1_0": "PTQ1_0",
+    "mxfp4": "MXFP4_MOE",
+}
+
+
+def to_b13805_ggml_type_name(qtype: str) -> str:
+    """Convert an RG-AMP/recipe quant name to the exact `b13805` `ggml_type_name()` string."""
+    upper = qtype.strip().upper()
+    if upper in RECIPE_TO_B13805_GGML_TYPE:
+        return RECIPE_TO_B13805_GGML_TYPE[upper]
+    raise ValueError(f"Unsupported ggml_type for b13805 --tensor-type-file: {qtype!r}")
+
+
+def _resolve_canonical_ggml_spec_key(qtype: str) -> str | None:
+    """Resolve either an RG-AMP key (`Q4_K_M`) or b13805 ggml_type_name (`q4_K`) to `GGML_TYPES`."""
+    cleaned = qtype.strip()
+    if cleaned in GGML_TYPES:
+        return cleaned
+    upper = cleaned.upper()
+    if upper in GGML_TYPES:
+        return upper
+    return _B13805_NAME_TO_CANONICAL_SPEC.get(cleaned.lower())
+
+
+def _is_native_1d_f32(tensor: TensorDescriptor) -> bool:
+    """Return True for native 1D F32 tensors (norms/biases/ssm_a) that must stay unquantized."""
+    return tensor.dtype_name.strip().upper() == "F32" and len(tensor.shape) <= 1
+
+
 def _resolve_pinned_floor(tensor: TensorDescriptor, profile: OutcomeProfile) -> str | None:
     """Resolve minimum allowed precision floor for a tensor."""
+    if _is_native_1d_f32(tensor):
+        return "F32"
     rule_min = profile.min_type_for_role(tensor.role)
     if tensor.role in {"norm", "mmproj"} and (
         rule_min is None or GGML_TYPES[rule_min].precision_rank < GGML_TYPES["F16"].precision_rank
@@ -333,7 +424,7 @@ def _build_decision_groups(
     if couple_interface_bc:
         attn_by_layer: dict[int, list[TensorDescriptor]] = defaultdict(list)
         for tensor in tensors:
-            if tensor.name in assigned:
+            if tensor.name in assigned or _is_native_1d_f32(tensor):
                 continue
             if tensor.layer_index is not None and tensor.role in {
                 "attention_qkv",
@@ -387,12 +478,28 @@ def _build_decision_groups(
     return groups
 
 
-def emit_anchored_tensor_types(allocations: Sequence[TensorAllocation]) -> tuple[str, ...]:
-    """Emit strictly anchored exact regex rules (`^blk\\.0\\.ffn_gate\\.weight$=Q4_K_M`)."""
+def emit_anchored_tensor_types(
+    allocations: Sequence[TensorAllocation],
+    *,
+    tensors: Sequence[TensorDescriptor] | None = None,
+) -> tuple[str, ...]:
+    """Emit strictly anchored b13805-valid regex rules (`^blk\\.0\\.ffn_gate\\.weight$=q4_K`).
+
+    Applies all 3 verified llama.cpp b13805 `--tensor-type-file` compatibility rules:
+    - Strictly anchored `^...$` patterns (zero `#` comments in rendered file).
+    - Lowercase `ggml_type_name()` values (`q5_K`, `iq3_s`, etc., never recipe names like `Q5_K_M`).
+    - Native 1D F32 tensors (norms, biases, `ssm_a`, `ssm_dt.bias`) are omitted so `llama-quantize`
+      leaves them unquantized in F32.
+    """
+    tensor_map = {t.name: t for t in tensors} if tensors is not None else {}
     lines: list[str] = []
     for alloc in sorted(allocations, key=lambda a: a.tensor_name):
+        tdesc = tensor_map.get(alloc.tensor_name)
+        if tdesc is not None and _is_native_1d_f32(tdesc):
+            continue
         anchored = f"^{re.escape(alloc.tensor_name)}$"
-        lines.append(f"{anchored}={alloc.ggml_type}")
+        ggml_name = to_b13805_ggml_type_name(alloc.ggml_type)
+        lines.append(f"{anchored}={ggml_name}")
     return tuple(lines)
 
 
@@ -410,8 +517,13 @@ def verify_anchored_regex_rules(
 
     for raw_line in rule_lines:
         line = raw_line.strip()
-        if not line or line.startswith("#"):
+        if not line:
             continue
+        if line.startswith("#"):
+            raise RegexCollisionError(
+                f"Comment line rejected ({line!r}); llama.cpp b13805 --tensor-type-file does not "
+                "support '#' comments."
+            )
         if "=" not in line:
             raise RegexCollisionError(f"Malformed tensor-type rule (missing '='): {line!r}")
         pattern_str, qtype = line.rsplit("=", 1)
@@ -423,7 +535,8 @@ def verify_anchored_regex_rules(
                 f"Unanchored regex pattern rejected ({pattern_str!r}); "
                 "all patterns must start with '^' and end with '$' to prevent collisions."
             )
-        if qtype not in GGML_TYPES:
+        canonical_spec = _resolve_canonical_ggml_spec_key(qtype)
+        if canonical_spec is None:
             raise RegexCollisionError(f"Unknown ggml_type '{qtype}' in rule {line!r}.")
 
         compiled = re.compile(pattern_str)
@@ -443,7 +556,7 @@ def verify_anchored_regex_rules(
         floor_type = _resolve_pinned_floor(tensor, profile)
         if floor_type is not None:
             floor_rank = GGML_TYPES[floor_type].precision_rank
-            assigned_rank = GGML_TYPES[qtype].precision_rank
+            assigned_rank = GGML_TYPES[canonical_spec].precision_rank
             if assigned_rank < floor_rank:
                 raise RegexCollisionError(
                     f"Protected tensor '{matched_name}' (role={tensor.role}) downgraded to "
@@ -867,7 +980,7 @@ def solve_mckp(
         allow_exotic=allow_exotic or profile.exotic_ggml_types_allowed,
     )
 
-    anchored_lines = emit_anchored_tensor_types(allocations)
+    anchored_lines = emit_anchored_tensor_types(allocations, tensors=model.tensors)
     verify_anchored_regex_rules(anchored_lines, model.tensors, profile)
 
     achieved_bpw = (achieved_bytes * 8.0) / total_params

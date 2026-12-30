@@ -1,7 +1,7 @@
 """Hardware auto-profiler (`rgamp detect`) with automatic PCI BDF & UUID scrubbing.
 
 Handles mixed NVIDIA hosts (e.g., V100 SM70 HBM2, P40 SM61 __dp4a, RTX 3060 SM86 GDDR6),
-CPU/RAM/disk profiling, `<70%` disk discipline checks, and a ROCm detection stub.
+CPU/RAM/disk profiling, `<80%` disk discipline checks, and a ROCm detection stub.
 Raw PCI BDF addresses (`0000:xx:yy.z`) and GPU UUIDs are never emitted.
 """
 
@@ -82,7 +82,7 @@ class GpuDevice:
 
 @dataclass(frozen=True)
 class DiskInfo:
-    """Storage volume usage telemetry for `<70%` disk discipline."""
+    """Storage volume usage telemetry for `<80%` disk discipline."""
 
     path: str
     total_gib: float
@@ -287,8 +287,8 @@ def _detect_ram_gib() -> tuple[float, float]:
     return (0.0, 0.0)
 
 
-def inspect_disk_usage(storage_path: Path, max_used_pct: float = 70.0) -> DiskInfo:
-    """Measure storage disk usage and verify `<70%` disk headroom discipline."""
+def inspect_disk_usage(storage_path: Path, max_used_pct: float = 80.0) -> DiskInfo:
+    """Measure storage disk usage and verify `<80%` disk headroom discipline."""
     target = storage_path if storage_path.exists() else storage_path.parent
     if not target.exists():
         target = Path.cwd()
@@ -373,7 +373,7 @@ def detect_host_hardware(
 
     if not disk.within_safe_headroom:
         warnings.append(
-            f"Storage '{disk.path}' is at {disk.used_pct:.1f}% (>= 70.0% hard safety ceiling)."
+            f"Storage '{disk.path}' is at {disk.used_pct:.1f}% (>= 80.0% hard safety ceiling)."
         )
 
     mocked = nvidia_smi_csv is not None

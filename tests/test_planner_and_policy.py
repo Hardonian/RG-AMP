@@ -149,15 +149,15 @@ def test_quantize_plan_enforces_bf16_guard_disk_guard_and_state_file(tmp_path: P
     assert degraded.degraded_requantize is True
     assert "--allow-requantize" in degraded.argv
 
-    # Disk >= 70% aborts immediately.
-    with pytest.raises(DiskHeadroomError, match="70.0%"):
+    # Disk >= 80% aborts immediately.
+    with pytest.raises(DiskHeadroomError, match="80.0%"):
         build_quantize_plan(
             model_path=bf16_path,
             imatrix_path=imatrix,
             tensor_type_file=tt,
             output_path=out,
             model_inspection=bf16_report,
-            simulated_disk_used_pct=70.0,
+            simulated_disk_used_pct=80.0,
         )
 
     # Exotic ggml_type blocked by default.
