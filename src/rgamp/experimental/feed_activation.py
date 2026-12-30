@@ -76,7 +76,7 @@ def rmsnorm(
     if x.shape[-1] != g.shape[0]:
         raise ValueError(f"RMSNorm dimension mismatch: hidden={x.shape[-1]} vs weight={g.shape[0]}")
     rms = np.sqrt(np.mean(x * x, axis=-1, keepdims=True) + eps)
-    return (x / rms) * g
+    return np.asarray((x / rms) * g, dtype=np.float64)
 
 
 def compute_router_decision_normal(
