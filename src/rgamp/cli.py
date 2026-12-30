@@ -6,6 +6,7 @@ Subcommands:
   calibrate- Check contamination & build/run deterministic `llama-imatrix --dkl-probe`
   solve    - Solve exact MCKP via HiGHS, emit collision-free anchored regexes & diff report
   pack     - Validate base precision/license/compat & build/run `llama-quantize`
+  wrap-v2  - Plan measured b13813 quantization and sign an offline DRY_RUN receipt
   eval     - Build/run deterministic `llama-perplexity --kl-divergence-base --cache-ram 0`
   receipt  - Ed25519 keygen, canonical JSON signing, and tamper-rejecting verification
   gate     - Evaluate 3-baseline comparison and enforce Phase 0 Go/No-Go kill gate
@@ -24,7 +25,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from rgamp import PHASE_STATUS, TARGET_LLAMA_CPP_VERSION, __version__
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
+
+from rgamp import PHASE_STATUS, TARGET_LLAMA_CPP_VERSION, __version__, wrapper_v2
 from rgamp.eval_gate import evaluate_phase0_gate, load_evaluation_json
 from rgamp.gguf_inspector import inspect_gguf_file
 from rgamp.hardware import GpuDevice, detect_host_hardware, parse_nvidia_smi_csv
@@ -332,6 +336,33 @@ def _cmd_pack(args: argparse.Namespace) -> int:
     return exec_res.returncode
 
 
+def _cmd_wrap_v2(args: argparse.Namespace) -> int:
+    quantize = wrapper_v2.build_quantize_argv(
+        model=args.model, imatrix=args.imatrix, output=args.output, target_bpw=args.target_bpw
+    )
+    placement = wrapper_v2.build_placement_args(args.tensor_split, cpu=args.cpu)
+    server = wrapper_v2.build_server_plan(args.output, placement)
+    key = load_pem_private_key(args.private_key.read_bytes(), password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ValueError("Expected an Ed25519 private PEM key")
+    receipt = wrapper_v2.sign_receipt(
+        key,
+        model_sha256=args.model_sha256,
+        imatrix_sha256=args.imatrix_sha256,
+        target_bpw=args.target_bpw,
+        placement_args=placement,
+    )
+    if not args.json:
+        print(
+            json.dumps(
+                {"quantize": quantize, "server": server.argv, "cache_prompt": server.cache_prompt}
+            ),
+            file=sys.stderr,
+        )
+    sys.stdout.buffer.write(receipt)
+    return 0
+
+
 def _cmd_eval(args: argparse.Namespace) -> int:
     plan = build_perplexity_plan(
         model_path=Path(args.model),
@@ -457,7 +488,7 @@ def _add_common_flags(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="rgamp",
+        prog="rgamp-gguf" if Path(sys.argv[0]).name == "rgamp-gguf" else "rgamp",
         description=(
             "RG-AMP (`rgamp-gguf`): Router-Guided imatrix & Asymmetric Mixed-Precision GGUF."
         ),
@@ -474,9 +505,7 @@ def build_parser() -> argparse.ArgumentParser:
         "detect", help="Detect host CPU/RAM/disk/GPU capabilities (BDF-scrubbed)."
     )
     _add_common_flags(p_det)
-    p_det.add_argument(
-        "--storage-path", default=None, help="Path to inspect for <80%% disk headroom."
-    )
+    p_det.add_argument("--storage-path", default=None, help="Path to check for <80%% disk usage.")
     p_det.add_argument(
         "--mock-nvidia-smi", default=None, help="Path to mocked nvidia-smi CSV fixture."
     )
@@ -566,6 +595,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_pck.add_argument("--simulate-disk-used-pct", type=float, default=None)
     p_pck.add_argument("--dry-run", action="store_true", default=False)
     p_pck.set_defaults(func=_cmd_pack)
+
+    # wrap-v2
+    p_wrap = sub.add_parser(
+        "wrap-v2", help="Sign a b13813 dry-run plan using precomputed hashes.", allow_abbrev=False
+    )
+    _add_common_flags(p_wrap)
+    p_wrap.add_argument("--dry-run", action="store_true", required=True)
+    p_wrap.add_argument("--model", type=Path, required=True, help="Planned BF16/F16 input path.")
+    p_wrap.add_argument("--imatrix", type=Path, required=True, help="Planned dKL imatrix path.")
+    p_wrap.add_argument("--output", type=Path, required=True, help="Planned quantized GGUF path.")
+    p_wrap.add_argument("--model-sha256", required=True, help="Precomputed input digest.")
+    p_wrap.add_argument("--imatrix-sha256", required=True, help="Precomputed imatrix digest.")
+    p_wrap.add_argument("--target-bpw", type=float, required=True)
+    p_wrap.add_argument(
+        "-ts", "--tensor-split", required=True, help="Layer counts in device order."
+    )
+    p_wrap.add_argument("--cpu", action="store_true", help="Add -ngl 0 to the server plan.")
+    p_wrap.add_argument("--private-key", type=Path, required=True, help="Ed25519 private PEM.")
+    p_wrap.set_defaults(func=_cmd_wrap_v2)
 
     # eval
     p_evl = sub.add_parser(

@@ -53,6 +53,7 @@ s3 = [
 
 [project.scripts]
 rgamp = "rgamp.cli:main"
+rgamp-gguf = "rgamp.cli:main"
 
 [project.urls]
 Repository = "https://github.com/Hardonian/RG-AMP"
@@ -62,6 +63,9 @@ package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.data-files]
+"share/rgamp" = ["schemas/rgamp-receipt-v2.schema.json"]
 
 [tool.ruff]
 target-version = "py311"

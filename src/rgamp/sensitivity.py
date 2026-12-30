@@ -370,6 +370,9 @@ def load_imatrix_gguf(path: Path) -> SensitivityDataset:
     expert_layer_re = re.compile(r"^blk\.(\d+)\.ffn_(?:gate|up|down)_exps\.weight$")
     for tensor in reader.tensors:
         tname = str(tensor.name)
+        # Probe KV arrays above are meaningful. Auxiliary tensors must never enter the scores.
+        if tname.startswith("imatrix.probe.") or tname.endswith((".in_sum", ".stats")):
+            continue
         arr = np.asarray(tensor.data, dtype=np.float64)
         mean_val = float(np.mean(np.abs(arr))) if arr.size > 0 else 0.0
         if tname.endswith(".in_sum2"):
@@ -386,8 +389,6 @@ def load_imatrix_gguf(path: Path) -> SensitivityDataset:
         elif tname.endswith(".dkl"):
             base_name = tname[: -len(".dkl")]
             dkl_map[base_name] = mean_val
-        elif tname.endswith((".in_sum", ".stats")):
-            continue
         else:
             in_sum2_map[tname] = mean_val
 
