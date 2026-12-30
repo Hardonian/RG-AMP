@@ -1,0 +1,227 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Hardonian/RG-AMP/schemas/rgamp.manifest.schema.json",
+  "title": "RG-AMP Provenance Receipt Manifest",
+  "description": "Schema for canonical, Ed25519-signed *.rgamp.json provenance receipts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "tool",
+    "tool_version",
+    "status",
+    "created_at_utc",
+    "git_commit_sha",
+    "base_model",
+    "calibration",
+    "llama_cpp",
+    "profile",
+    "solver",
+    "output_artifact"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "tool": {
+      "type": "string",
+      "const": "rgamp-gguf"
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "type": "string",
+      "enum": ["phase0-experimental", "verified", "degraded"]
+    },
+    "created_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "git_commit_sha": {
+      "type": "string",
+      "minLength": 7,
+      "maxLength": 64
+    },
+    "synthetic": {
+      "type": "boolean",
+      "default": false
+    },
+    "base_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path_basename",
+        "sha256",
+        "architecture",
+        "source_dtype",
+        "requantized_override",
+        "license_spdx",
+        "modified_weights_flags"
+      ],
+      "properties": {
+        "path_basename": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "architecture": { "type": "string", "minLength": 1 },
+        "source_dtype": { "type": "string", "minLength": 1 },
+        "requantized_override": { "type": "boolean" },
+        "license_spdx": { "type": "string", "minLength": 1 },
+        "modified_weights_flags": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "corpus_sha256",
+        "eval_overlap_checked",
+        "eval_overlap_count",
+        "imatrix_sha256",
+        "dkl_probe",
+        "cache_ram_mib",
+        "cache_prompt",
+        "activation_space_feed_used"
+      ],
+      "properties": {
+        "corpus_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "eval_overlap_checked": { "type": "boolean" },
+        "eval_overlap_count": { "type": "integer", "minimum": 0 },
+        "imatrix_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "dkl_probe": { "type": "boolean" },
+        "cache_ram_mib": { "type": "integer", "const": 0 },
+        "cache_prompt": { "type": "boolean", "const": false },
+        "activation_space_feed_used": { "type": "boolean" }
+      }
+    },
+    "llama_cpp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "commit_sha",
+        "quantize_argv",
+        "split_mode",
+        "tensor_split_layers"
+      ],
+      "properties": {
+        "version": { "type": "string", "minLength": 1 },
+        "commit_sha": { "type": "string", "minLength": 7, "maxLength": 64 },
+        "quantize_argv": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "split_mode": {
+          "type": "string",
+          "enum": ["layer"]
+        },
+        "tensor_split_layers": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "target_bpw",
+        "achieved_bpw",
+        "total_bytes",
+        "exotic_types_used",
+        "mmproj_protected"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": ["drop-in-safe", "max-context", "agentic-precision", "edge-laptop"]
+        },
+        "target_bpw": { "type": "number", "exclusiveMinimum": 0 },
+        "achieved_bpw": { "type": "number", "exclusiveMinimum": 0 },
+        "total_bytes": { "type": "integer", "minimum": 1 },
+        "exotic_types_used": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "mmproj_protected": { "type": "boolean" }
+      }
+    },
+    "solver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backend",
+        "status",
+        "optimality_gap",
+        "solve_time_s",
+        "tensor_type_file_sha256",
+        "anchored_regex_verified"
+      ],
+      "properties": {
+        "backend": { "type": "string", "const": "scipy-highs" },
+        "status": { "type": "string", "minLength": 1 },
+        "optimality_gap": { "type": "number", "minimum": 0 },
+        "solve_time_s": { "type": "number", "minimum": 0 },
+        "tensor_type_file_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "anchored_regex_verified": { "type": "boolean", "const": true }
+      }
+    },
+    "kv_compression_ref": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["fork", "kernel", "stock_mainline_supported"],
+      "properties": {
+        "fork": { "type": "string", "minLength": 1 },
+        "kernel": { "type": "string", "minLength": 1 },
+        "stock_mainline_supported": { "type": "boolean", "const": false },
+        "notes": { "type": "string" }
+      }
+    },
+    "output_artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filename", "sha256", "size_bytes"],
+      "properties": {
+        "filename": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "eval_summary": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["gate_verdict", "synthetic", "kld_delta_vs_stock_target_bpw"],
+      "properties": {
+        "gate_verdict": { "type": "string", "enum": ["GO", "NO_GO", "PENDING"] },
+        "synthetic": { "type": "boolean" },
+        "kld_delta_vs_stock_target_bpw": { "type": "number" },
+        "router_flip_rate_delta_q": { "type": "number", "minimum": 0, "maximum": 1 },
+        "joint_flip_rate_delta_cq": { "type": "number", "minimum": 0, "maximum": 1 },
+        "empirical_correlation_rho": { "type": ["number", "null"], "minimum": -1, "maximum": 1 }
+      }
+    },
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "key_id",
+        "public_key_b64",
+        "payload_sha256",
+        "signature_b64"
+      ],
+      "properties": {
+        "algorithm": { "type": "string", "const": "Ed25519" },
+        "key_id": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "public_key_b64": { "type": "string", "minLength": 32 },
+        "payload_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "signature_b64": { "type": "string", "minLength": 64 }
+      }
+    }
+  }
+}
