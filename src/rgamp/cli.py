@@ -105,7 +105,7 @@ def _cmd_detect(args: argparse.Namespace) -> int:
         f"Host: {hw.os_name} {hw.architecture} ({hw.cpu_logical_cores} logical CPUs, "
         f"{hw.ram_available_gib:.1f}/{hw.ram_total_gib:.1f} GiB RAM available)",
         f"Disk ({hw.disk.path}): {hw.disk.used_pct:.1f}% used "
-        f"({'OK <70%' if hw.disk.within_safe_headroom else 'ABORT >=70%'})",
+        f"({'OK <80%' if hw.disk.within_safe_headroom else 'ABORT >=80%'})",
         f"GPUs detected: {len(hw.gpus)} (split mode: -sm {hw.recommended_split_mode})",
     ]
     for gpu in hw.gpus:
@@ -475,7 +475,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_common_flags(p_det)
     p_det.add_argument(
-        "--storage-path", default=None, help="Path to inspect for <70% disk headroom."
+        "--storage-path", default=None, help="Path to inspect for <80%% disk headroom."
     )
     p_det.add_argument(
         "--mock-nvidia-smi", default=None, help="Path to mocked nvidia-smi CSV fixture."

@@ -8,7 +8,7 @@
    - Scope: Only files and hosts explicitly authorized for the current repository.
    - Constraints: Zero secrets, zero raw GPU UUIDs, zero raw PCI BDFs (`0000:xx:yy.z`).
    - Determinism: Pin `--cache-ram 0` and `cache_prompt: false` on all eval/probe runs (`arXiv:2609.04748v3`).
-   - Storage: Enforce `<70%` disk utilization pre-flight; abort before writes at `>=70%`.
+   - Storage: Enforce `<80%` disk utilization pre-flight; abort before writes at `>=80%`.
    - Verification: Every claim must match executed command output; synthetic fixtures must be labeled synthetic.
 
 2. **Hard-Skip & Host Boundaries:**

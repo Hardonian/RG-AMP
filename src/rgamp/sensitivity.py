@@ -333,7 +333,41 @@ def load_imatrix_gguf(path: Path) -> SensitivityDataset:
     in_sum2_map: dict[str, float] = {}
     counts_map: dict[str, float] = {}
     dkl_map: dict[str, float] = {}
+    dkl_by_type_map: dict[str, dict[str, float]] = {}
+    layer_expert_counts: dict[int, tuple[float, ...]] = {}
 
+    # Parse upstream llama.cpp b13753+ `--dkl-probe` GGUF KV arrays when present.
+    probe_tensors_f = reader.get_field("imatrix.probe.tensors")
+    probe_types_f = reader.get_field("imatrix.probe.types")
+    probe_dkl_f = reader.get_field("imatrix.probe.dkl")
+    probe_tokens_f = reader.get_field("imatrix.probe.tokens")
+    if probe_tensors_f is not None and probe_dkl_f is not None:
+        try:
+            p_tensors = [str(x) for x in probe_tensors_f.contents()]
+            p_dkl = [float(x) for x in probe_dkl_f.contents()]
+            p_types = (
+                [str(x).upper() for x in probe_types_f.contents()]
+                if probe_types_f is not None
+                else [""] * len(p_tensors)
+            )
+            p_tokens = (
+                [float(x) for x in probe_tokens_f.contents()]
+                if probe_tokens_f is not None
+                else [0.0] * len(p_tensors)
+            )
+            for tname, ptype, dval, ptok in zip(p_tensors, p_types, p_dkl, p_tokens, strict=False):
+                val = max(0.0, float(dval))
+                if tname not in dkl_map or val > dkl_map[tname]:
+                    dkl_map[tname] = val
+                if ptype:
+                    dkl_by_type_map.setdefault(tname, {})[ptype] = val
+                if ptok > 0.0 and tname not in counts_map:
+                    counts_map[tname] = ptok
+        except (TypeError, ValueError):
+            dkl_map.clear()
+            dkl_by_type_map.clear()
+
+    expert_layer_re = re.compile(r"^blk\.(\d+)\.ffn_(?:gate|up|down)_exps\.weight$")
     for tensor in reader.tensors:
         tname = str(tensor.name)
         arr = np.asarray(tensor.data, dtype=np.float64)
@@ -344,9 +378,16 @@ def load_imatrix_gguf(path: Path) -> SensitivityDataset:
         elif tname.endswith(".counts"):
             base_name = tname[: -len(".counts")]
             counts_map[base_name] = float(np.sum(arr)) if arr.size > 0 else 0.0
+            m_exp = expert_layer_re.match(base_name)
+            if m_exp and arr.size > 1:
+                layer_idx = int(m_exp.group(1))
+                if layer_idx not in layer_expert_counts:
+                    layer_expert_counts[layer_idx] = tuple(float(v) for v in arr.ravel())
         elif tname.endswith(".dkl"):
             base_name = tname[: -len(".dkl")]
             dkl_map[base_name] = mean_val
+        elif tname.endswith((".in_sum", ".stats")):
+            continue
         else:
             in_sum2_map[tname] = mean_val
 
@@ -358,6 +399,7 @@ def load_imatrix_gguf(path: Path) -> SensitivityDataset:
         tensors[name] = TensorSensitivity(
             tensor_name=name,
             base_sensitivity=base,
+            dkl_by_type=dkl_by_type_map.get(name, {}),
             activation_count=counts_map.get(name, 0.0),
         )
         values.append(base)
@@ -372,15 +414,15 @@ def load_imatrix_gguf(path: Path) -> SensitivityDataset:
 
     source = "dkl_probe_measured" if dkl_map else "imatrix_proxy"
     outlier = check_outlier_injection_sanity(values)
-    coverage = compute_expert_coverage_entropy({})
+    coverage = compute_expert_coverage_entropy(layer_expert_counts)
     return SensitivityDataset(
         source=source,
         synthetic=synthetic_flag,
         tensors=tensors,
-        layer_expert_counts={},
+        layer_expert_counts=layer_expert_counts,
         coverage_report=coverage,
         outlier_report=outlier,
-        metadata={"imatrix_path": str(path)},
+        metadata={"imatrix_path": str(path), "probe_tensor_count": len(dkl_map)},
     )
 
 

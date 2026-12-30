@@ -155,3 +155,37 @@ def test_load_synthetic_imatrix_gguf(tmp_path: Path) -> None:
     assert ds.source == "dkl_probe_measured"
     assert "blk.0.ffn_gate_exps.weight" in ds.tensors
     assert ds.tensors["blk.0.ffn_gate_exps.weight"].activation_count == pytest.approx(128.0)
+
+
+def test_load_b13805_dkl_probe_kv_and_skip_nan_stats_tensors(tmp_path: Path) -> None:
+    """Verify real llama.cpp b13805 `imatrix.probe.*` KV parsing and `.stats`/`.in_sum` skipping."""
+    imatrix_path = tmp_path / "b13805_probed_imatrix.gguf"
+    writer = gguf.GGUFWriter(str(imatrix_path), arch="imatrix")
+    writer.add_array("imatrix.probe.tensors", ["blk.0.attn_q.weight", "blk.0.ffn_gate.weight"])
+    writer.add_array("imatrix.probe.types", ["q2_K", "q2_K"])
+    writer.add_array("imatrix.probe.dkl", [0.0038, 0.0019])
+    writer.add_array("imatrix.probe.tokens", [256, 256])
+
+    writer.add_tensor("blk.0.attn_q.weight.in_sum2", np.array([1.2, 1.4], dtype=np.float32))
+    writer.add_tensor("blk.0.attn_q.weight.counts", np.array([256.0], dtype=np.float32))
+    writer.add_tensor("blk.0.attn_q.weight.in_sum", np.array([0.5, 0.6], dtype=np.float32))
+    writer.add_tensor(
+        "blk.0.attn_q.weight.stats", np.array([1.0, np.nan, np.inf], dtype=np.float32)
+    )
+    writer.add_tensor("blk.0.ffn_gate.weight.in_sum2", np.array([0.9, 1.1], dtype=np.float32))
+    writer.add_tensor("blk.0.ffn_gate.weight.counts", np.array([256.0], dtype=np.float32))
+    writer.add_tensor("blk.0.ffn_gate.weight.stats", np.array([np.nan, 0.0], dtype=np.float32))
+    writer.write_header_to_file()
+    writer.write_kv_data_to_file()
+    writer.write_tensors_to_file()
+    writer.close()
+
+    ds = load_imatrix_gguf(imatrix_path)
+    assert ds.source == "dkl_probe_measured"
+    assert ds.metadata["probe_tensor_count"] == 2
+    assert set(ds.tensors.keys()) == {"blk.0.attn_q.weight", "blk.0.ffn_gate.weight"}
+    assert ds.tensors["blk.0.attn_q.weight"].base_sensitivity == pytest.approx(0.0038)
+    assert ds.tensors["blk.0.attn_q.weight"].dkl_by_type["Q2_K"] == pytest.approx(0.0038)
+    assert ds.tensors["blk.0.ffn_gate.weight"].base_sensitivity == pytest.approx(0.0019)
+    assert ds.outlier_report.flagged is False
+    assert not any("Non-finite" in w for w in ds.outlier_report.warnings)

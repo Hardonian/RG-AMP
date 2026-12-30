@@ -276,3 +276,65 @@ def test_diff_report_zero_silent_omissions_and_layer_split_plan(
     assert v100_alloc.sm_arch == "sm_70"
     assert v100_alloc.min_free_headroom_mib >= 2048
     assert v100_alloc.cuda_context_overhead_mib >= 300
+
+
+def test_b13805_tensor_type_file_omits_comments_uses_ggml_names_and_skips_1d_f32() -> None:
+    """Verify all 3 llama.cpp b13805 --tensor-type-file compatibility fixes."""
+    tensors = [
+        classify_tensor("blk.0.attn_norm.weight", (2560,), "F32", n_layers=2),
+        classify_tensor("blk.0.ssm_a", (32,), "F32", n_layers=2),
+        classify_tensor("blk.0.ssm_dt.bias", (32,), "F32", n_layers=2),
+        classify_tensor("blk.0.attn_q.weight", (2560, 2560), "BF16", n_layers=2),
+        classify_tensor("blk.0.attn_output.weight", (2560, 2560), "BF16", n_layers=2),
+        classify_tensor("blk.0.ffn_gate.weight", (2560, 9216), "BF16", n_layers=2),
+        classify_tensor("blk.0.ffn_up.weight", (2560, 9216), "BF16", n_layers=2),
+    ]
+    model = inspect_tensor_specs(tensors, synthetic=True)
+    sens = SensitivityDataset(
+        source="dkl_probe_measured",
+        synthetic=True,
+        tensors={
+            "blk.0.attn_q.weight": TensorSensitivity("blk.0.attn_q.weight", 0.005),
+            "blk.0.attn_output.weight": TensorSensitivity("blk.0.attn_output.weight", 0.004),
+            "blk.0.ffn_gate.weight": TensorSensitivity("blk.0.ffn_gate.weight", 0.001),
+            "blk.0.ffn_up.weight": TensorSensitivity("blk.0.ffn_up.weight", 0.0005),
+        },
+        layer_expert_counts={},
+        coverage_report=compute_expert_coverage_entropy({}),
+        outlier_report=check_outlier_injection_sanity([0.005, 0.004, 0.001, 0.0005]),
+    )
+
+    profile = get_profile("drop-in-safe")
+    result = solve_mckp(
+        model,
+        sens,
+        profile,
+        target_bpw=4.30,
+        allowed_types_override=("IQ3_XS", "Q4_K_M", "Q5_K_M", "Q8_0"),
+        couple_interface_bc=True,
+    )
+
+    # (a) Rendered --tensor-type-file has zero '#' comment lines.
+    rendered = result.render_tensor_type_file()
+    lines = [line for line in rendered.splitlines() if line.strip()]
+    assert len(lines) == 4
+    assert all(not line.lstrip().startswith("#") for line in lines)
+
+    # (b) Emitted values are lowercase b13805 ggml_type_name() strings (never Q5_K_M / IQ3_XS).
+    valid_b13805_names = {"iq3_s", "q4_K", "q5_K", "q8_0", "f16", "bf16", "f32"}
+    for line in lines:
+        _, gtype = line.rsplit("=", 1)
+        assert gtype in valid_b13805_names
+        assert gtype not in {"Q5_K_M", "Q4_K_M", "IQ3_XS", "iq3_xs"}
+
+    # (c) Native 1D F32 tensors stay unquantized F32 in allocations and are omitted from overrides,
+    # without dragging coupled 2D attention weights to F32.
+    alloc_by_name = {a.tensor_name: a for a in result.allocations}
+    for f32_name in ("blk.0.attn_norm.weight", "blk.0.ssm_a", "blk.0.ssm_dt.bias"):
+        assert alloc_by_name[f32_name].ggml_type == "F32"
+        assert f32_name not in rendered
+    assert alloc_by_name["blk.0.attn_q.weight"].ggml_type != "F32"
+
+    # verify_anchored_regex_rules explicitly rejects '#' comment lines.
+    with pytest.raises(RegexCollisionError, match="Comment line rejected"):
+        verify_anchored_regex_rules(["# header comment", *lines], model.tensors, profile)

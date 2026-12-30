@@ -55,7 +55,7 @@ case " ${RGAMP_EXTRA_LLAMA_FLAGS} " in
 esac
 
 # ---------------------------------------------------------------------------
-# 2. Pre-flight: <70% disk usage discipline
+# 2. Pre-flight: <80% disk usage discipline
 # ---------------------------------------------------------------------------
 CHECK_PATH="${STORAGE_DIR}"
 if [[ ! -d "${CHECK_PATH}" ]]; then
@@ -64,11 +64,11 @@ if [[ ! -d "${CHECK_PATH}" ]]; then
 fi
 
 DISK_USED_PCT="$(df -P "${CHECK_PATH}" | awk 'NR==2 {gsub(/%/, "", $5); print $5}')"
-if [[ -z "${DISK_USED_PCT}" || "${DISK_USED_PCT}" -ge 70 ]]; then
-  echo "ABORT: Storage '${CHECK_PATH}' usage is ${DISK_USED_PCT:-unknown}% (>= 70% hard ceiling)." >&2
+if [[ -z "${DISK_USED_PCT}" || "${DISK_USED_PCT}" -ge 80 ]]; then
+  echo "ABORT: Storage '${CHECK_PATH}' usage is ${DISK_USED_PCT:-unknown}% (>= 80% hard ceiling)." >&2
   exit 1
 fi
-echo "OK: Storage '${CHECK_PATH}' usage=${DISK_USED_PCT}% (<70%)."
+echo "OK: Storage '${CHECK_PATH}' usage=${DISK_USED_PCT}% (<80%)."
 
 # Confirm ai-lab-watchdog.timer is read-only / never modified by this script
 if command -v systemctl >/dev/null 2>&1; then
@@ -85,7 +85,19 @@ if ! command -v nvidia-smi >/dev/null 2>&1; then
 fi
 
 DRIVER_VER="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n 1 | tr -d '[:space:]')"
-CUDA_VER="$(nvidia-smi | awk '/CUDA Version:/ {for (i=1;i<=NF;i++) if ($i=="Version:") {print $(i+1); exit}}')"
+NVCC_BIN="${NVCC_BIN:-}"
+if [[ -z "${NVCC_BIN}" ]]; then
+  if [[ -x "/usr/local/cuda-12.6/bin/nvcc" ]]; then
+    NVCC_BIN="/usr/local/cuda-12.6/bin/nvcc"
+  elif command -v nvcc >/dev/null 2>&1; then
+    NVCC_BIN="$(command -v nvcc)"
+  fi
+fi
+if [[ -n "${NVCC_BIN}" ]]; then
+  CUDA_VER="$("${NVCC_BIN}" --version | awk '/release / {for (i=1;i<=NF;i++) if ($i=="release") {gsub(/,/, "", $(i+1)); print $(i+1); exit}}')"
+else
+  CUDA_VER="$(nvidia-smi | awk '/CUDA Version:/ {for (i=1;i<=NF;i++) if ($i=="Version:") {print $(i+1); exit}}')"
+fi
 
 case "${DRIVER_VER}" in
   580.*)

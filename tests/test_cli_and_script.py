@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from rgamp.cli import build_parser
 from rgamp.cli import main as cli_main
 from rgamp.receipt import build_unsigned_receipt, sha256_file
 from tests.conftest import MOCK_EPYC_NVIDIA_SMI_CSV
@@ -326,3 +327,20 @@ def test_epyc_verify_script_bash_syntax_with_tmpdir_unset_and_guardrails() -> No
         check=False,
     )
     assert proc.returncode == 0, f"bash -n failed: stdout={proc.stdout} stderr={proc.stderr}"
+    assert "-ge 80" in text
+    assert "nvcc" in text
+
+
+def test_python314_argparse_detect_help_formats_without_percent_error() -> None:
+    """Verify `--storage-path` help string escapes `%` cleanly on Python 3.14+ argparse."""
+    parser = build_parser()
+    # Format top-level and `detect` subparser help (triggers argparse `_expand_help`).
+    top_help = parser.format_help()
+    assert "detect" in top_help
+    sub_actions = [
+        a for a in parser._actions if hasattr(a, "choices") and isinstance(a.choices, dict)
+    ]
+    assert sub_actions
+    detect_parser = sub_actions[0].choices["detect"]
+    detect_help = detect_parser.format_help()
+    assert "<80%" in detect_help
