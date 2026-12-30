@@ -84,20 +84,28 @@ if ! command -v nvidia-smi >/dev/null 2>&1; then
   exit 1
 fi
 
-DRIVER_VER="$(nvidia-smi --query-gpu=driver_version --format=csv,noheader | head -n 1 | tr -d '[:space:]')"
+DRIVER_VER="$(nvidia-smi --id=0 --query-gpu=driver_version --format=csv,noheader | tr -d '[:space:]')"
 NVCC_BIN="${NVCC_BIN:-}"
 if [[ -z "${NVCC_BIN}" ]]; then
   if [[ -x "/usr/local/cuda-12.6/bin/nvcc" ]]; then
     NVCC_BIN="/usr/local/cuda-12.6/bin/nvcc"
+  elif [[ -n "${CUDA_HOME:-}" && -x "${CUDA_HOME}/bin/nvcc" ]]; then
+    NVCC_BIN="${CUDA_HOME}/bin/nvcc"
   elif command -v nvcc >/dev/null 2>&1; then
     NVCC_BIN="$(command -v nvcc)"
   fi
 fi
-if [[ -n "${NVCC_BIN}" ]]; then
-  CUDA_VER="$("${NVCC_BIN}" --version | awk '/release / {for (i=1;i<=NF;i++) if ($i=="release") {gsub(/,/, "", $(i+1)); print $(i+1); exit}}')"
-else
-  CUDA_VER="$(nvidia-smi | awk '/CUDA Version:/ {for (i=1;i<=NF;i++) if ($i=="Version:") {print $(i+1); exit}}')"
+# The driver's CUDA compatibility level does not identify the installed toolkit.
+if [[ -z "${NVCC_BIN}" || ! -x "${NVCC_BIN}" ]]; then
+  echo "ABORT: Set NVCC_BIN to the CUDA 12.6 nvcc executable." >&2
+  exit 1
 fi
+nvcc_release='(^|[[:space:]])release[[:space:]]+([0-9]+\.[0-9]+)(,|[[:space:]]|$)'
+if ! nvcc_version="$(LC_ALL=C "${NVCC_BIN}" --version)" || [[ ! ${nvcc_version} =~ ${nvcc_release} ]]; then
+  echo "ABORT: Cannot determine the CUDA toolkit release from nvcc --version." >&2
+  exit 1
+fi
+CUDA_VER="${BASH_REMATCH[2]}"
 
 case "${DRIVER_VER}" in
   580.*)
@@ -110,15 +118,16 @@ case "${DRIVER_VER}" in
 esac
 
 case "${CUDA_VER}" in
-  12.6*)
-    echo "OK: CUDA 12.6 runtime detected (${CUDA_VER})."
+  12.6)
+    echo "OK: CUDA 12.6 toolkit detected via nvcc."
     ;;
   13.*)
     echo "ABORT: CUDA 13 (${CUDA_VER}) is blocked on Pascal/Volta (SM61/SM70); pin CUDA 12.6." >&2
     exit 1
     ;;
   *)
-    echo "WARN: Expected CUDA 12.6; detected '${CUDA_VER}'. Verify SM61/SM70 kernel compatibility." >&2
+    echo "ABORT: Expected CUDA 12.6 toolkit; nvcc reported '${CUDA_VER}'." >&2
+    exit 1
     ;;
 esac
 
